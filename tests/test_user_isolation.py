@@ -296,11 +296,24 @@ async def test_production_config_guard_and_readiness_headers(client: AsyncClient
         ).validate_production()
 
     # Supabase URL normalization & asyncpg SSL handling
+    import ssl as _ssl
+
     norm_url, c_args = normalize_database_url_and_connect_args(
         "postgres://postgres.proj:secret@aws-0-ap-south-1.pooler.supabase.com:5432/postgres?sslmode=require"
     )
     assert norm_url == "postgresql+asyncpg://postgres.proj:secret@aws-0-ap-south-1.pooler.supabase.com:5432/postgres"
-    assert c_args.get("ssl") is True
+    assert isinstance(c_args.get("ssl"), _ssl.SSLContext)
+    assert c_args["ssl"].verify_mode == _ssl.CERT_NONE
+    assert c_args["ssl"].check_hostname is False
+    assert c_args.get("statement_cache_size") == 0
+
+    tx_url, tx_args = normalize_database_url_and_connect_args(
+        "postgresql://postgres.proj:secret@aws-0-ap-south-1.pooler.supabase.com:6543/postgres?pgbouncer=true"
+    )
+    assert tx_url == "postgresql+asyncpg://postgres.proj:secret@aws-0-ap-south-1.pooler.supabase.com:6543/postgres"
+    assert isinstance(tx_args.get("ssl"), _ssl.SSLContext)
+    assert tx_args["ssl"].verify_mode == _ssl.CERT_NONE
+    assert tx_args.get("statement_cache_size") == 0
 
     # Root health & readiness probes for Render Blueprint
     root_health = await client.get("/health")

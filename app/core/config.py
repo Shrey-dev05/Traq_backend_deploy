@@ -10,11 +10,20 @@ BACKEND_ROOT = Path(__file__).resolve().parents[2]
 _DEFAULT_DEV_SECRET = "als_super_secret_dev_key_32_bytes_min_123456789"
 
 
+def _build_require_ssl_context() -> ssl.SSLContext:
+    """Create a TLS context that encrypts traffic without CA verification (matches libpq sslmode=require)."""
+    ctx = ssl.create_default_context()
+    ctx.check_hostname = False
+    ctx.verify_mode = ssl.CERT_NONE
+    return ctx
+
+
 def normalize_database_url_and_connect_args(raw_url: str) -> Tuple[str, Dict[str, Any]]:
     """
-    Normalize standard PostgreSQL / Supabase Session Pooler URIs for SQLAlchemy Async + asyncpg:
+    Normalize standard PostgreSQL / Supabase Pooler URIs for SQLAlchemy Async + asyncpg:
     - Converts postgres:// or postgresql:// -> postgresql+asyncpg://
     - Translates ?sslmode=... query params into asyncpg-compatible connect_args['ssl']
+    - Disables asyncpg statement cache for Supabase PgBouncer / Supavisor poolers
     - Preserves SQLite URIs with check_same_thread=False
     """
     cleaned = (raw_url or "").strip()
@@ -30,24 +39,37 @@ def normalize_database_url_and_connect_args(raw_url: str) -> Tuple[str, Dict[str
     query_items = parse_qsl(parsed.query, keep_blank_values=True)
     filtered_items: List[Tuple[str, str]] = []
     connect_args: Dict[str, Any] = {}
+    uses_pgbouncer = False
 
     for key, val in query_items:
         lower_k = key.lower()
         lower_v = (val or "").strip().lower()
         if lower_k == "sslmode":
             if lower_v in ("require", "prefer", "allow"):
-                connect_args["ssl"] = True
-            elif lower_v in ("verify-ca", "verify-full"):
+                connect_args["ssl"] = _build_require_ssl_context()
+            elif lower_v == "verify-ca":
+                ca_ctx = ssl.create_default_context()
+                ca_ctx.check_hostname = False
+                connect_args["ssl"] = ca_ctx
+            elif lower_v == "verify-full":
                 connect_args["ssl"] = ssl.create_default_context()
             elif lower_v == "disable":
                 connect_args["ssl"] = False
+            continue
+        if lower_k == "pgbouncer":
+            if lower_v in ("1", "true", "yes", "on"):
+                uses_pgbouncer = True
             continue
         if lower_k == "channel_binding":
             continue
         filtered_items.append((key, val))
 
-    if "ssl" not in connect_args and "supabase" in (parsed.hostname or "").lower():
-        connect_args["ssl"] = True
+    hostname = (parsed.hostname or "").lower()
+    if "ssl" not in connect_args and "supabase" in hostname:
+        connect_args["ssl"] = _build_require_ssl_context()
+
+    if uses_pgbouncer or "pooler.supabase" in hostname or parsed.port == 6543:
+        connect_args["statement_cache_size"] = 0
 
     normalized_url = urlunparse(
         parsed._replace(query=urlencode(filtered_items, doseq=True))
