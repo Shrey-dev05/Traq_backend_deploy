@@ -1,4 +1,5 @@
 from contextlib import asynccontextmanager
+import inspect
 import time
 import uuid
 from fastapi import Depends, FastAPI
@@ -25,15 +26,19 @@ async def lifespan(app: FastAPI):
         await dispose_db()
         logger.info("Application shutdown complete.")
 
-app = FastAPI(
-    title=settings.PROJECT_NAME,
-    version=settings.VERSION,
-    description="Backend API for Adaptive Life Scheduler - Mobile-First AI Personal Scheduling System",
-    docs_url="/docs" if settings.should_expose_docs else None,
-    redoc_url="/redoc" if settings.should_expose_docs else None,
-    openapi_url="/openapi.json" if settings.should_expose_docs else None,
-    lifespan=lifespan
-)
+_fastapi_kwargs = {
+    "title": settings.PROJECT_NAME,
+    "version": settings.VERSION,
+    "description": "Backend API for Adaptive Life Scheduler - Mobile-First AI Personal Scheduling System",
+    "docs_url": "/docs" if settings.should_expose_docs else None,
+    "redoc_url": "/redoc" if settings.should_expose_docs else None,
+    "openapi_url": "/openapi.json" if settings.should_expose_docs else None,
+    "lifespan": lifespan,
+}
+if "telemetry" in inspect.signature(FastAPI.__init__).parameters:
+    _fastapi_kwargs["telemetry"] = {"tracing": False, "metrics": False, "logs": False}
+
+app = FastAPI(**_fastapi_kwargs)
 
 # CORS & Compression Middleware
 _wildcard_cors = "*" in settings.BACKEND_CORS_ORIGINS
